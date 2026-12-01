@@ -174,6 +174,146 @@ class TestHyundaiCanfdLFASteeringAltButtonsBase(TestHyundaiCanfdLFASteeringBase)
 @parameterized_class(ALL_GAS_EV_HYBRID_COMBOS)
 class TestHyundaiCanfdLFASteeringAltButtons(TestHyundaiCanfdLFASteeringAltButtonsBase):
   pass
+class HyundaiCanfdNonSccMixin:
+  """
+    Non-SCC (conventional cruise) CAN-FD cars with LFA steering, e.g. KIA_SPORTAGE_5TH_GEN_NON_SCC.
+    No SCC_CONTROL (0x1a0) exists on any bus. Cruise main and engaged come from ACCELERATOR_BRAKE_ALT (0x100),
+    which is also the ICE gas message. Only steering messages may be sent.
+  """
+  TX_MSGS = [[0x12A, 0], [0x1E0, 0]]
+  GAS_MSG = ("ACCELERATOR_BRAKE_ALT", "ACCELERATOR_PEDAL_PRESSED")
+  EXTRA_SAFETY_PARAM = 0
+  _safety_param_sp = HyundaiSafetyFlagsSP.NON_SCC
+
+  def setUp(self):
+    self._safety_param_sp = HyundaiSafetyFlagsSP.NON_SCC
+    libsafety_py.libsafety.set_current_safety_param_sp(self._safety_param_sp)
+    super().setUp()
+
+  def tearDown(self):
+    self.safety.set_current_safety_param_sp(0)
+    super().tearDown()
+
+  def _pcm_status_msg(self, enable):
+    values = {"CRUISE_ACTIVE": enable}
+    return self.packer.make_can_msg_safety("ACCELERATOR_BRAKE_ALT", self.PT_BUS, values)
+
+  def _acc_state_msg(self, enable):
+    values = {"CRUISE_MAIN": enable}
+    return self.packer.make_can_msg_safety("ACCELERATOR_BRAKE_ALT", self.PT_BUS, values)
+
+  def _user_gas_msg(self, gas, controls_allowed=True):
+    # cruise state shares the gas message, keep it consistent with the current engagement
+    values = {"ACCELERATOR_PEDAL_PRESSED": gas, "CRUISE_MAIN": 1, "CRUISE_ACTIVE": controls_allowed}
+    return self.packer.make_can_msg_safety("ACCELERATOR_BRAKE_ALT", self.PT_BUS, values)
+
+  def _scc_control_msg(self, bus, acc_mode=1, main=1):
+    values = {"ACCMode": acc_mode, "MainMode_ACC": main}
+    return self.packer.make_can_msg_safety("SCC_CONTROL", bus, values)
+
+  def test_allow_engage_with_gas_pressed(self):
+    self._rx(self._user_gas_msg(1, self.safety.get_controls_allowed()))
+    self.safety.set_controls_allowed(True)
+    self._rx(self._user_gas_msg(1, self.safety.get_controls_allowed()))
+    self.assertTrue(self.safety.get_controls_allowed())
+    self._rx(self._user_gas_msg(1, self.safety.get_controls_allowed()))
+    self.assertTrue(self.safety.get_controls_allowed())
+
+  def test_no_disengage_on_gas(self):
+    self._rx(self._user_gas_msg(0, self.safety.get_controls_allowed()))
+    self.safety.set_controls_allowed(True)
+    self._rx(self._user_gas_msg(self.GAS_PRESSED_THRESHOLD + 1, self.safety.get_controls_allowed()))
+    # Test we allow lateral, but not longitudinal
+    self.assertTrue(self.safety.get_controls_allowed())
+    self.assertFalse(self.safety.get_longitudinal_allowed())
+    # Make sure we can re-gain longitudinal actuation
+    self._rx(self._user_gas_msg(0, self.safety.get_controls_allowed()))
+    self.assertTrue(self.safety.get_longitudinal_allowed())
+
+  def test_button_sends(self):
+    """
+      No cruise button sends allowed on non-SCC cars, on any bus.
+    """
+    for enabled in (True, False):
+      self.safety.set_controls_allowed(enabled)
+      for bus in range(3):
+        for btn in range(8):
+          self.assertFalse(self._tx(self._button_msg(btn, bus=bus)))
+          for msg in ("CRUISE_BUTTONS", "CRUISE_BUTTONS_ALT"):
+            self.assertFalse(self._tx(self.packer.make_can_msg_safety(msg, bus, {"CRUISE_BUTTONS": btn})))
+
+  def test_acc_cancel(self):
+    """
+      There is no SCC_CONTROL to cancel with, so it may never be sent.
+    """
+    for enabled in (True, False):
+      self.safety.set_controls_allowed(enabled)
+      for bus in range(3):
+        for acc_mode in range(8):
+          self.assertFalse(self._tx(self._scc_control_msg(bus, acc_mode=acc_mode)))
+
+  def test_scc_control_rx_ignored(self):
+    """
+      A spoofed SCC_CONTROL must not affect cruise state.
+    """
+    for bus in range(3):
+      self._rx(self._acc_state_msg(False))
+      self.safety.set_controls_allowed(False)
+      self._rx(self._button_msg(hyundai_common.Buttons.SET))
+      self._rx(self._scc_control_msg(bus))
+      self.assertFalse(self.safety.get_controls_allowed())
+      self.assertFalse(self.safety.get_acc_main_on())
+
+  def test_cruise_state_from_accelerator_brake_alt(self):
+    # main from bit 104
+    for main in (True, False):
+      self._rx(self._acc_state_msg(main))
+      self.assertEqual(main, self.safety.get_acc_main_on())
+
+    # engaged from bit 68, with a recent button press (the main button engages on these cars)
+    for _ in range(hyundai_common.PREV_BUTTON_SAMPLES):
+      self._rx(self._button_msg(hyundai_common.Buttons.NONE))
+    self._rx(self._button_msg(hyundai_common.Buttons.NONE, main_button=1))
+    self._rx(self._user_gas_msg(0, controls_allowed=True))
+    self.assertTrue(self.safety.get_controls_allowed())
+    self.assertTrue(self.safety.get_acc_main_on())
+    self._rx(self._user_gas_msg(0, controls_allowed=False))
+    self.assertFalse(self.safety.get_controls_allowed())
+
+  def test_rx_checks_valid_without_scc_control(self):
+    """
+      All rx checks are satisfied by ECAN messages alone, SCC_CONTROL is not required.
+    """
+    self.assertFalse(self.safety.safety_config_valid())
+    for _ in range(5):
+      self._rx(self._user_gas_msg(0, controls_allowed=False))
+      self._rx(self._user_brake_msg(False))
+      self._rx(self._speed_msg(0))
+      self._rx(self._torque_driver_msg(0))
+      self._rx(self._button_msg(hyundai_common.Buttons.NONE))
+    self.assertTrue(self.safety.safety_config_valid())
+
+  def test_longitudinal_param_ignored(self):
+    """
+      Openpilot longitudinal is never enabled on non-SCC cars, even if requested.
+    """
+    self.safety.set_current_safety_param_sp(HyundaiSafetyFlagsSP.NON_SCC)
+    self.safety.set_safety_hooks(self.SAFETY_MODEL, self.SAFETY_PARAM | HyundaiSafetyFlags.LONG)
+    self.safety.init_tests()
+    self.safety.set_controls_allowed(True)
+    self.assertFalse(self._tx(self._scc_control_msg(0, acc_mode=1)))
+    self.assertFalse(self._tx(self._scc_control_msg(1, acc_mode=1)))
+    self.assertTrue(self._tx(self._torque_cmd_msg(0)))
+
+
+class TestHyundaiCanfdLFASteeringNonSCC(HyundaiCanfdNonSccMixin, TestHyundaiCanfdLFASteeringBase):
+  pass
+
+
+class TestHyundaiCanfdLFASteeringAltButtonsNonSCC(HyundaiCanfdNonSccMixin, TestHyundaiCanfdLFASteeringAltButtonsBase):
+  pass
+
+
 class TestHyundaiCanfdLKASteeringEV(TestHyundaiCanfdBase):
 
   SAFETY_PARAM = HyundaiSafetyFlags.CANFD_LKA_STEER_MSG | HyundaiSafetyFlags.EV_GAS

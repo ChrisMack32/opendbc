@@ -104,6 +104,13 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *msg) {
   }
   if (msg_matches(msg, 0x100U, pt_bus) && !safety_setup.hyundai_ev_gas_signal && !safety_setup.hyundai_hybrid_gas_signal) {
     safety.gas_pressed = GET_BIT(msg, 176U);
+
+    // cruise state for non-SCC (conventional cruise) cars, which have no SCC_CONTROL.
+    // hyundai_longitudinal is already forced off in hyundai_canfd_init when hyundai_non_scc is set.
+    if (safety_setup.hyundai_non_scc) {
+      hyundai_common_cruise_state_check(GET_BIT(msg, 68U));
+      safety.acc_main_on = GET_BIT(msg, 104U);
+    }
   }
 
   // brake press
@@ -122,7 +129,7 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *msg) {
   }
 
   // cruise state
-  if (!safety_setup.hyundai_longitudinal && msg_matches(msg, 0x1a0U, scc_bus)) {
+  if (!safety_setup.hyundai_longitudinal && !safety_setup.hyundai_non_scc && msg_matches(msg, 0x1a0U, scc_bus)) {
     // 1=enabled, 2=driver override
     uint8_t cruise_status = (msg->data[8] >> 4) & 0x7U;
     bool cruise_engaged = (cruise_status == 1U) || (cruise_status == 2U);
@@ -275,7 +282,17 @@ static safety_config hyundai_canfd_init(uint16_t param) {
     HYUNDAI_CANFD_SCC_CONTROL_COMMON_TX_MSGS(0, (longitudinal)) \
     {0x160, 0, 16, .check_relay = (longitudinal)}, /* ADRV_0x160 */ \
 
+  // non-SCC (conventional cruise) cars, LFA steering only: no SCC_CONTROL, no cruise button or SCC_CONTROL sends
+  static const CanMsg HYUNDAI_CANFD_LFA_STEERING_NON_SCC_TX_MSGS[] = {
+    HYUNDAI_CANFD_LFA_STEERING_COMMON_TX_MSGS(0)
+  };
+
   hyundai_common_init(param);
+
+  // no SCC to replace, so openpilot longitudinal is not possible
+  if (safety_setup.hyundai_non_scc) {
+    safety_setup.hyundai_longitudinal = false;
+  }
 
   safety_setup.hyundai_canfd_alt_buttons = GET_FLAG(param, HYUNDAI_PARAM_CANFD_ALT_BUTTONS);
   safety_setup.hyundai_canfd_lka_steer_msg_alt = GET_FLAG(param, HYUNDAI_PARAM_CANFD_LKA_STEER_MSG_ALT);
@@ -355,6 +372,24 @@ static safety_config hyundai_canfd_init(uint16_t param) {
         } else {
           SET_TX_MSGS(HYUNDAI_CANFD_LKA_STEER_MSG_TX_MSGS, ret);
         }
+      }
+    } else if (safety_setup.hyundai_non_scc) {
+      // *** LFA steering, non-SCC checks ***
+      // There is no SCC_CONTROL. Cruise state is read from ACCELERATOR_BRAKE_ALT (0x100), which is in the common checks
+      static const RxCheck hyundai_canfd_non_scc_rx_checks[] = {
+        HYUNDAI_CANFD_STD_BUTTONS_RX_CHECKS(0)
+      };
+
+      static const RxCheck hyundai_canfd_alt_buttons_non_scc_rx_checks[] = {
+        HYUNDAI_CANFD_ALT_BUTTONS_RX_CHECKS(0)
+      };
+
+      SET_TX_MSGS(HYUNDAI_CANFD_LFA_STEERING_NON_SCC_TX_MSGS, ret);
+
+      if (safety_setup.hyundai_canfd_alt_buttons) {
+        SET_RX_CHECKS(hyundai_canfd_alt_buttons_non_scc_rx_checks, ret);
+      } else {
+        SET_RX_CHECKS(hyundai_canfd_non_scc_rx_checks, ret);
       }
     } else if (!safety_setup.hyundai_camera_scc) {
       // Radar sends SCC messages on these cars instead of camera
