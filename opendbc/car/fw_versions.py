@@ -14,6 +14,8 @@ from opendbc.car.fw_query_definitions import ESSENTIAL_ECUS, AddrType, EcuAddrBu
 from opendbc.car.interfaces import get_interface_attr
 from opendbc.car.isotp_parallel_query import IsoTpParallelQuery
 
+from opendbc.sunnypilot.car.fw_versions_ext import resolve_exact_fw_matches
+
 Ecu = CarParams.Ecu
 FUZZY_EXCLUDE_ECUS = [Ecu.fwdCamera, Ecu.fwdRadar, Ecu.eps, Ecu.debug]
 
@@ -140,7 +142,9 @@ def match_fw_to_car_exact(live_fw_versions: LiveFwVersions, match_brand: str | N
         invalid.add(candidate)
         break
 
-  return set(candidates.keys()) - invalid
+  matches = set(candidates.keys()) - invalid
+  candidates_fw = {c: {e: v + extra_fw_versions.get(c, {}).get(e, []) for e, v in candidates[c].items()} for c in matches}
+  return resolve_exact_fw_matches(matches, live_fw_versions, candidates_fw)
 
 
 def match_fw_to_car(fw_versions: list[CarParams.CarFw], vin: str, allow_exact: bool = True,
