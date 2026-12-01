@@ -92,6 +92,17 @@ class CarStateExt:
 
     self.aBasis = cp.vl["TCS"]["aBasis"]
 
+    if self.CP_SP.flags & HyundaiFlagsSP.NON_SCC:
+      # Conventional (non-adaptive) cruise: no SCC_CONTROL (0x1a0) on any bus. Cruise state comes from the ECU on ECAN.
+      ret.cruiseState.available = cp.vl["ACCELERATOR_BRAKE_ALT"]["CRUISE_MAIN"] == 1
+      ret.cruiseState.enabled = cp.vl["ACCELERATOR_BRAKE_ALT"]["CRUISE_ACTIVE"] == 1
+      ret.cruiseState.speed = cp.vl["CRUISE_INFO_NON_SCC"]["CRUISE_SET_SPEED"] * speed_factor
+      ret.cruiseState.standstill = False
+      # sunnypilot only provides lateral control on these cars, so stock cruise is not treated as a wrong cruise mode,
+      # and there is no ACC that can fault
+      ret.cruiseState.nonAdaptive = False
+      ret.accFaulted = False
+
     if self.CP_SP.flags & HyundaiFlagsSP.CCNC and not self.CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG:
       self.msg_161 = copy.copy(cp_cam.vl["CCNC_0x161"])
       self.msg_162 = copy.copy(cp_cam.vl["CCNC_0x162"])

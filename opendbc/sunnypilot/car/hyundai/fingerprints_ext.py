@@ -131,6 +131,13 @@ FW_VERSIONS_EXT = {
       b'\xf1\x00QX  MFC  AT USA LHD 1.00 1.01 99211-K2000 191014',
     ],
   },
+  # Camera FW is shared with KIA_SPORTAGE_5TH_GEN (SCC). Non-SCC trims have no SCC radar (0x7d0), so this platform
+  # only lists the camera. SCC cars, which also match their radar, win the tie-break in resolve_exact_fw_matches.
+  CAR.KIA_SPORTAGE_5TH_GEN_NON_SCC: {
+    (Ecu.fwdCamera, 0x7c4, None): [
+      b'\xf1\x00NQ5 FR_CMR AT USA LHD 1.00 1.00 99211-P1060 665',
+    ],
+  },
   CAR.HYUNDAI_SONATA_2024: {
     (Ecu.fwdCamera, 0x7c4, None): [
       b'\xf1\x00DN8HMFC  AT KOR LHD 1.00 1.01 99211-L1800 230512',

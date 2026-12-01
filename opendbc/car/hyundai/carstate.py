@@ -273,7 +273,7 @@ class CarState(CarStateBase, EsccCarStateBase, MadsCarState, CarStateExt):
       # These are not used for engage/disengage since openpilot keeps track of state using the buttons
       ret.cruiseState.enabled = cp.vl["TCS"]["ACC_REQ"] == 1
       ret.cruiseState.standstill = False
-    else:
+    elif not self.CP_SP.flags & HyundaiFlagsSP.NON_SCC:  # non-SCC cruise state is parsed in CarStateExt
       cp_cruise_info = cp_cam if self.CP.flags & HyundaiFlags.CANFD_CAMERA_SCC else cp
       ret.cruiseState.enabled = cp_cruise_info.vl["SCC_CONTROL"]["ACCMode"] in (1, 2)
       ret.cruiseState.standstill = cp_cruise_info.vl["SCC_CONTROL"]["CRUISE_STANDSTILL"] == 1

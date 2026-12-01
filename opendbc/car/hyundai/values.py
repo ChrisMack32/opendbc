@@ -195,6 +195,15 @@ class HyundaiCanFDPlatformConfig(PlatformConfig):
     self.flags |= HyundaiFlags.CANFD
 
 
+@dataclass
+class HyundaiCanFDNonSccPlatformConfig(PlatformConfig):
+  dbc_dict: DbcDict = field(default_factory=lambda: {Bus.pt: "hyundai_canfd_generated"})
+
+  def init(self):
+    self.flags |= HyundaiFlags.CANFD
+    self.sp_flags |= HyundaiFlagsSP.NON_SCC
+
+
 class CAR(Platforms):
   # Hyundai
   HYUNDAI_AZERA_6TH_GEN = HyundaiPlatformConfig(
@@ -698,6 +707,10 @@ class CAR(Platforms):
     KIA_SELTOS.specs,
     flags=HyundaiFlags.CHECKSUM_CRC8,
   )
+  KIA_SPORTAGE_5TH_GEN_NON_SCC = HyundaiCanFDNonSccPlatformConfig(
+    [HyundaiNonSccCarDocs("Kia Sportage Non-SCC 2023", car_parts=CarParts.common([CarHarness.hyundai_n]))],
+    KIA_SPORTAGE_5TH_GEN.specs,
+  )
   GENESIS_G70_2021_NON_SCC = HyundaiNonSccPlatformConfig(
     [HyundaiNonSccCarDocs("Genesis G70 Non-SCC 2021", car_parts=CarParts.common([CarHarness.hyundai_f]))],
     GENESIS_G70_2020.specs,
@@ -924,5 +937,6 @@ UNSUPPORTED_LONGITUDINAL_CAR = {
 
 # port extensions
 NON_SCC_CAR = CAR.with_sp_flags(HyundaiFlagsSP.NON_SCC)
+CANFD_NON_SCC_CAR = NON_SCC_CAR & CAR.with_flags(HyundaiFlags.CANFD)
 
 DBC = CAR.create_dbc_map()

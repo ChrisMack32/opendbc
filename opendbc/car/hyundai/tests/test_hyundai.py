@@ -2,7 +2,7 @@ import unittest
 
 from opendbc.car import gen_empty_fingerprint
 from opendbc.car.structs import CarParams
-from opendbc.car.fw_versions import build_fw_dict
+from opendbc.car.fw_versions import build_fw_dict, match_fw_to_car
 from opendbc.car.hyundai.interface import CarInterface
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.radar_interface import RADAR_START_ADDR
@@ -237,6 +237,25 @@ class TestHyundaiFingerprint(unittest.TestCase):
     assert results == {(b"LX2-S8100", b"220222"), (b"LX2-S8100", b"211103"),
                                (b"ON-S9100", b"190405"), (b"ON-S9100", b"190720")}
 
+  def test_sportage_non_scc_fw_tie_break(self):
+    # The Sportage non-SCC camera FW is shared with KIA_SPORTAGE_5TH_GEN (SCC).
+    # Without the SCC radar (0x7d0) it must fingerprint as non-SCC, with the radar as SCC.
+    camera = (Ecu.fwdCamera, 0x7c4, b'\xf1\x00NQ5 FR_CMR AT USA LHD 1.00 1.00 99211-P1060 665')
+    eps = (Ecu.eps, 0x7d4, b'\xf1\x00NQ5 MDPS C 1.00 1.01 56300-DW000 2111')
+    radar = (Ecu.fwdRadar, 0x7d0, b'\xf1\x00NQ5__               1.00 1.02 99110-P1000         ')
+    assert camera[2] in FW_VERSIONS[CAR.KIA_SPORTAGE_5TH_GEN][(Ecu.fwdCamera, 0x7c4, None)]
+
+    def fp(ecus):
+      car_fw = [CarParams.CarFw(ecu=ecu, address=addr, subAddress=0, fwVersion=fw, brand="hyundai") for ecu, addr, fw in ecus]
+      return match_fw_to_car(car_fw, "", allow_fuzzy=False, log=False)
+
+    # non-SCC car, from route d2a638db905a6580/00000002--be6958882c
+    self.assertEqual(fp([camera, eps]), (True, {CAR.KIA_SPORTAGE_5TH_GEN_NON_SCC}))
+    self.assertEqual(fp([camera]), (True, {CAR.KIA_SPORTAGE_5TH_GEN_NON_SCC}))
+    # SCC car with the same camera FW
+    self.assertEqual(fp([camera, eps, radar]), (True, {CAR.KIA_SPORTAGE_5TH_GEN}))
+    self.assertEqual(fp([camera, radar]), (True, {CAR.KIA_SPORTAGE_5TH_GEN}))
+
   def test_fuzzy_excluded_platforms(self):
     # Asserts a list of platforms that will not fuzzy fingerprint with platform codes due to them being shared.
     # This list can be shrunk as we combine platforms and detect features
@@ -246,6 +265,7 @@ class TestHyundaiFingerprint(unittest.TestCase):
     }
     excluded_platforms |= cars_with(HyundaiFlags.CANFD) - cars_with(HyundaiFlags.EV) - CANFD_FUZZY_WHITELIST  # shared platform codes
     excluded_platforms |= NO_DATES_PLATFORMS  # date codes are required to match
+    excluded_platforms -= NON_SCC_CAR  # port extensions are not checked below
 
     platforms_with_shared_codes = set()
     for platform, fw_by_addr in FW_VERSIONS.items():

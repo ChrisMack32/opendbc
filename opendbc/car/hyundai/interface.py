@@ -182,6 +182,11 @@ class CarInterface(CarInterfaceBase):
     if stock_cp.flags & HyundaiFlags.HAS_LDA_BUTTON:
       ret.safetyParam |= HyundaiSafetyFlagsSP.HAS_LDA_BUTTON
 
+    if ret.flags & HyundaiFlagsSP.NON_SCC and stock_cp.flags & HyundaiFlags.CANFD:
+      # CAN-FD non-SCC cars have no SCC_CONTROL from the camera or the radar, so they are not camera SCC
+      stock_cp.flags &= ~HyundaiFlags.CANFD_CAMERA_SCC.value
+      stock_cp.safetyConfigs[-1].safetyParam &= ~HyundaiSafetyFlags.CAMERA_SCC.value
+
     if stock_cp.flags & (HyundaiFlags.CANFD_CAMERA_SCC | HyundaiFlags.CAMERA_SCC):
       stock_cp.radarUnavailable = False
 
@@ -228,10 +233,12 @@ class CarInterface(CarInterfaceBase):
 
     # untested non-SCC platforms, need user validations
     if stock_cp.carFingerprint in (CAR.HYUNDAI_BAYON_1ST_GEN_NON_SCC, CAR.KIA_FORTE_2021_NON_SCC,
-                                   CAR.KIA_SELTOS_2023_NON_SCC, CAR.GENESIS_G70_2021_NON_SCC):
+                                   CAR.KIA_SELTOS_2023_NON_SCC, CAR.GENESIS_G70_2021_NON_SCC,
+                                   CAR.KIA_SPORTAGE_5TH_GEN_NON_SCC):
       stock_cp.dashcamOnly = True
 
-    ret.intelligentCruiseButtonManagementAvailable = not (stock_cp.flags & HyundaiFlags.CANFD_ALT_BUTTONS)
+    ret.intelligentCruiseButtonManagementAvailable = not (stock_cp.flags & HyundaiFlags.CANFD_ALT_BUTTONS or
+                                                          (ret.flags & HyundaiFlagsSP.NON_SCC and stock_cp.flags & HyundaiFlags.CANFD))
 
     return ret
 
