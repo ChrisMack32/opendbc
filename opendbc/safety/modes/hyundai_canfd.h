@@ -109,7 +109,10 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *msg) {
     // hyundai_longitudinal is already forced off in hyundai_canfd_init when hyundai_non_scc is set.
     if (safety_setup.hyundai_non_scc) {
       hyundai_common_cruise_state_check(GET_BIT(msg, 68U));
-      safety.acc_main_on = GET_BIT(msg, 104U);
+      // Cruise main (bit 104) is intentionally NOT fed to safety.acc_main_on: on these cars the cruise
+      // main switch is only a speed limiter switch, so turning it on/off must neither engage nor drop
+      // lateral (MADS). safety.acc_main_on stays false, so MADS sees no ACC main edges (also none at boot).
+      // Lateral is engaged by the LFA button or by engaging cruise, and is disengaged by openpilot.
     }
   }
 

@@ -265,10 +265,10 @@ class HyundaiCanfdNonSccMixin:
       self.assertFalse(self.safety.get_acc_main_on())
 
   def test_cruise_state_from_accelerator_brake_alt(self):
-    # main from bit 104
-    for main in (True, False):
+    # cruise main (bit 104) must never be fed to acc_main_on: it is only a speed limiter switch on these cars
+    for main in (True, False, True):
       self._rx(self._acc_state_msg(main))
-      self.assertEqual(main, self.safety.get_acc_main_on())
+      self.assertFalse(self.safety.get_acc_main_on())
 
     # engaged from bit 68, with a recent button press (the main button engages on these cars)
     for _ in range(hyundai_common.PREV_BUTTON_SAMPLES):
@@ -276,9 +276,10 @@ class HyundaiCanfdNonSccMixin:
     self._rx(self._button_msg(hyundai_common.Buttons.NONE, main_button=1))
     self._rx(self._user_gas_msg(0, controls_allowed=True))
     self.assertTrue(self.safety.get_controls_allowed())
-    self.assertTrue(self.safety.get_acc_main_on())
+    self.assertFalse(self.safety.get_acc_main_on())
     self._rx(self._user_gas_msg(0, controls_allowed=False))
     self.assertFalse(self.safety.get_controls_allowed())
+    self.assertFalse(self.safety.get_acc_main_on())
 
   def test_rx_checks_valid_without_scc_control(self):
     """
@@ -304,6 +305,130 @@ class HyundaiCanfdNonSccMixin:
     self.assertFalse(self._tx(self._scc_control_msg(0, acc_mode=1)))
     self.assertFalse(self._tx(self._scc_control_msg(1, acc_mode=1)))
     self.assertTrue(self._tx(self._torque_cmd_msg(0)))
+
+  # ---- MADS (lateral) behavior on non-SCC cars: cruise main is fully decoupled from lateral ----
+
+  def _engage_cruise(self):
+    # PCM engages on the rising edge of bit 68 with a recent button press
+    for _ in range(hyundai_common.PREV_BUTTON_SAMPLES):
+      self._rx(self._button_msg(hyundai_common.Buttons.NONE))
+    self._rx(self._button_msg(hyundai_common.Buttons.SET))
+    self._rx(self._button_msg(hyundai_common.Buttons.NONE))
+    self._rx(self._user_gas_msg(0, controls_allowed=True))
+
+  def _press_lfa_button(self):
+    self._rx(self._lkas_button_msg(True))
+    self._rx(self._lkas_button_msg(False))
+
+  def _openpilot_drops_lateral(self):
+    # openpilot stops reporting MADS engaged (LFA pressed again / disengage), panda follows after 3 heartbeat mismatches
+    self.safety.set_heartbeat_engaged_mads(False)
+    for _ in range(4):
+      self.safety.mads_heartbeat_check()
+
+  def test_enable_control_allowed_with_manual_acc_main_on_state(self):
+    """Cruise main on must never engage lateral on non-SCC cars, with MADS on or off."""
+    for enable_mads in (True, False):
+      with self.subTest("enable_mads", mads_enabled=enable_mads):
+        self.safety.set_mads_params(enable_mads, False, False)
+        self._rx(self._acc_state_msg(True))
+        self.assertFalse(self.safety.get_controls_allowed_lateral())
+        self.assertFalse(self.safety.get_acc_main_on())
+
+  def test_enable_control_allowed_with_mads_button_and_disable_with_main_cruise(self):
+    """Sequence: main on -> LFA engages lateral -> main off does NOT drop lateral -> main on again -> still engaged."""
+    for enable_mads in (True, False):
+      with self.subTest("enable_mads", enable_mads=enable_mads):
+        self.safety.set_mads_params(enable_mads, False, False)
+
+        self._rx(self._acc_state_msg(True))
+        self.assertFalse(self.safety.get_controls_allowed_lateral())
+
+        self._press_lfa_button()
+        self.assertEqual(enable_mads, self.safety.get_controls_allowed_lateral())
+
+        for main in (False, True, False, False, True):
+          self._rx(self._acc_state_msg(main))
+          self.assertEqual(enable_mads, self.safety.get_controls_allowed_lateral())
+
+  def test_boot_does_not_engage_lateral(self):
+    """No lateral on boot / safety init, no matter what cruise main or the MADS button start as."""
+    for main in (False, True):
+      with self.subTest(main=main):
+        self.safety.set_mads_params(True, False, False)
+        self.safety.set_mads_button_press(-1)
+        self.assertFalse(self.safety.get_controls_allowed_lateral())
+        self.assertFalse(self.safety.get_acc_main_on())
+        for _ in range(10):
+          self._rx(self._acc_state_msg(main))
+          self._rx(self._user_gas_msg(0, controls_allowed=False))
+          self._rx(self._speed_msg(0))
+          self._rx(self._lkas_button_msg(False))
+        self.assertFalse(self.safety.get_controls_allowed_lateral())
+        self.assertFalse(self.safety.get_controls_allowed())
+        self.assertFalse(self.safety.get_acc_main_on())
+
+  def test_main_cruise_off_keeps_lateral_all_states(self):
+    """Main cruise off does not drop lateral whether cruise is engaged, disengaged by brake or gas, or idle."""
+    self.safety.set_mads_params(True, False, False)
+    self._rx(self._acc_state_msg(True))
+    self._press_lfa_button()
+    self.assertTrue(self.safety.get_controls_allowed_lateral())
+
+    # cruise engaged, lateral stays on when main is turned off (cruise drops, lateral does not)
+    self._engage_cruise()
+    self.assertTrue(self.safety.get_controls_allowed())
+    self.assertTrue(self.safety.get_controls_allowed_lateral())
+    self._rx(self._acc_state_msg(False))
+    self.assertTrue(self.safety.get_controls_allowed_lateral())
+    self._rx(self._user_gas_msg(0, controls_allowed=False))
+    self.assertFalse(self.safety.get_controls_allowed())
+    self.assertTrue(self.safety.get_controls_allowed_lateral())
+
+    # cruise disengaged without main change (e.g. brake): lateral stays on
+    self._rx(self._acc_state_msg(True))
+    self._engage_cruise()
+    self._rx(self._user_gas_msg(0, controls_allowed=False))
+    self.assertFalse(self.safety.get_controls_allowed())
+    self.assertTrue(self.safety.get_controls_allowed_lateral())
+
+  def test_lfa_button_toggles_lateral(self):
+    """LFA press engages, openpilot drops it on the next LFA press (heartbeat), LFA press engages again."""
+    self.safety.set_mads_params(True, False, False)
+    for _ in range(3):
+      self.assertFalse(self.safety.get_controls_allowed_lateral())
+      self.safety.set_heartbeat_engaged_mads(True)
+      self._press_lfa_button()
+      self.assertTrue(self.safety.get_controls_allowed_lateral())
+      # held engaged while openpilot reports engaged
+      for _ in range(4):
+        self.safety.mads_heartbeat_check()
+      self.assertTrue(self.safety.get_controls_allowed_lateral())
+      self._openpilot_drops_lateral()
+      self.assertFalse(self.safety.get_controls_allowed_lateral())
+      # cruise state is untouched by the LFA button
+      self.assertFalse(self.safety.get_controls_allowed())
+
+  def test_lfa_button_ignored_when_mads_disabled(self):
+    self.safety.set_mads_params(False, False, False)
+    self._press_lfa_button()
+    self.assertFalse(self.safety.get_controls_allowed_lateral())
+
+  def test_engaging_cruise_engages_lateral(self):
+    """Engaging cruise (set button) requests lateral with MADS on, never without MADS. Disengaging cruise keeps it."""
+    for enable_mads in (True, False):
+      with self.subTest("enable_mads", mads_enabled=enable_mads):
+        self.safety.set_mads_params(enable_mads, False, False)
+        self.safety.set_controls_allowed_lateral(False)
+        self._rx(self._acc_state_msg(True))
+        self._engage_cruise()
+        self.assertTrue(self.safety.get_controls_allowed())
+        self.assertEqual(enable_mads, self.safety.get_controls_allowed_lateral())
+        self._rx(self._user_gas_msg(0, controls_allowed=False))
+        self.assertFalse(self.safety.get_controls_allowed())
+        self.assertEqual(enable_mads, self.safety.get_controls_allowed_lateral())
+        self._openpilot_drops_lateral()
+        self.safety.set_heartbeat_engaged_mads(True)
 
 
 class TestHyundaiCanfdLFASteeringNonSCC(HyundaiCanfdNonSccMixin, TestHyundaiCanfdLFASteeringBase):
