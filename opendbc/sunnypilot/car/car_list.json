@@ -2617,6 +2617,16 @@
     ],
     "package": "Smart Cruise Control (SCC)"
   },
+  "Kia Sportage Non-SCC 2023": {
+    "platform": "KIA_SPORTAGE_5TH_GEN_NON_SCC",
+    "make": "Kia",
+    "brand": "hyundai",
+    "model": "Sportage Non-SCC",
+    "year": [
+      "2023"
+    ],
+    "package": "No Smart Cruise Control (Non-SCC)"
+  },
   "Kia Sportage Plug-in Hybrid 2023": {
     "platform": "KIA_SPORTAGE_5TH_GEN",
     "make": "Kia",
